@@ -12,7 +12,7 @@
 
 /** Known middleman routing suffixes. Keep longest-first so more specific
  *  suffixes win. */
-export const MIDDLEMAN_MODEL_SUFFIXES = ["-data-retention"] as const;
+export const MIDDLEMAN_MODEL_SUFFIXES = ["-with-data-retention", "-data-retention"] as const;
 
 /** The model id with a known routing suffix removed, or undefined if it
  *  carries none. Undefined (rather than the input) so callers can tell

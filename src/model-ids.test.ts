@@ -18,6 +18,8 @@ describe("parseFastModeModelIds", () => {
 describe("stripMiddlemanSuffix", () => {
 	it("removes a known routing suffix", () => {
 		assert.equal(stripMiddlemanSuffix("claude-fable-5-data-retention"), "claude-fable-5");
+		assert.equal(stripMiddlemanSuffix("gemini-4-neon-with-data-retention"), "gemini-4-neon");
+		assert.equal(stripMiddlemanSuffix("claude-fable-5-2-with-data-retention"), "claude-fable-5-2");
 	});
 
 	it("returns undefined when there's no suffix, so callers can tell the difference", () => {

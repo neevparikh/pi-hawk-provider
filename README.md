@@ -4,10 +4,11 @@ Pi extension that adds a `hawk` provider with:
 
 - OAuth2 device-code login (Hawk/Okta flow)
 - automatic access-token refresh using refresh token
-- automatic model discovery from Hawk (`/permitted_models`) for all accessible OpenAI/Anthropic-compatible models
+- automatic model discovery from Hawk (`/permitted_models`) for all accessible OpenAI/Anthropic/Google-compatible models
 - model routing to Hawk middleman for:
   - OpenAI-compatible requests (chat-completions or responses, based on model)
   - Anthropic requests
+  - Google Gemini requests (`generateContent` via middleman's `google-ai/v1beta` route), e.g. `gemini-4-neon-with-data-retention`
 
 ## Status
 
@@ -127,6 +128,7 @@ Example:
 - `HAWK_MIDDLEMAN_BASE_URL` (default: `https://middleman.prd.metr.org`)
 - `HAWK_OPENAI_BASE_URL` (default: `${HAWK_MIDDLEMAN_BASE_URL}/openai/v1`)
 - `HAWK_ANTHROPIC_BASE_URL` (default: `${HAWK_MIDDLEMAN_BASE_URL}/anthropic`)
+- `HAWK_GOOGLE_BASE_URL` (default: `${HAWK_MIDDLEMAN_BASE_URL}/google-ai/v1beta`)
 - `HAWK_PROVIDER_DEBUG` (`1` or `true` to print discovery/routing debug logs to stderr)
 
 ## Session id header
@@ -143,11 +145,11 @@ When a valid Hawk access token is available, the extension discovers models by P
 
 - `${HAWK_MIDDLEMAN_BASE_URL}/permitted_models`
 
-and builds the provider list from permitted OpenAI/Anthropic-compatible models.
+and builds the provider list from permitted OpenAI/Anthropic/Google-compatible models. Bare `gemini-*` names (middleman's Gemini Developer API models, e.g. `gemini-4-neon-with-data-retention`) are routed to `google-ai/v1beta` with the Hawk token in `x-goog-api-key`. OpenRouter-hosted Gemini (`openrouter/google/...`) is unaffected.
 
 If that endpoint refuses the token (401 or 403), as it does for a delegated token from a restricted `hawk` login, the extension reads `${HAWK_MIDDLEMAN_BASE_URL}/permitted_models_info` instead and uses the live models it lists.
 
-Only models that name-match pi's built-in `openai`/`anthropic` model IDs are registered. The extension reuses built-in defaults (API type, reasoning capability, input types, context window, max tokens, and cost fields).
+Only models that name-match pi's built-in `openai`/`anthropic`/`google` model IDs are registered, after stripping routing suffixes (`-with-data-retention`, `-data-retention`). The extension reuses built-in defaults (API type, reasoning capability, input types, context window, max tokens, and cost fields).
 
 Discovery runs:
 
@@ -206,6 +208,8 @@ Permitted models that pi-ai's built-in catalog doesn't know yet (e.g. `gpt-6.1-s
   }
 }
 ```
+
+`backend` is `openai`, `anthropic`, or `google`. A `google` extra model (e.g. a new `gemini-*-with-data-retention` id that pi's catalog doesn't know yet) is sent to `google-ai/v1beta`; set `reasoning`, `contextWindow`, `maxTokens`, and `thinkingLevelMap` yourself.
 
 An Anthropic extra model gets none of the `compat` flags pi-ai's catalog sets for built-in models, so set the ones its upstream needs:
 
