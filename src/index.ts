@@ -12,6 +12,7 @@ import {
 	type Model,
 	type SimpleStreamOptions,
 	streamSimpleAnthropic,
+	streamSimpleGoogle,
 	streamSimpleOpenAICompletions,
 	streamSimpleOpenAIResponses,
 	type ThinkingLevelMap,
@@ -55,6 +56,7 @@ const DEFAULT_TOKEN_PATH = "v1/token";
 const DEFAULT_MIDDLEMAN_BASE_URL = "https://middleman.prd.metr.org";
 const DEFAULT_OPENAI_ROUTE = "openai/v1";
 const DEFAULT_ANTHROPIC_ROUTE = "anthropic";
+const DEFAULT_GOOGLE_ROUTE = "google-ai/v1beta";
 const TOKEN_EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const HAWK_PROVIDER_DEBUG = process.env.HAWK_PROVIDER_DEBUG === "1" || process.env.HAWK_PROVIDER_DEBUG === "true";
@@ -70,7 +72,11 @@ function debugLog(message: string, details?: unknown): void {
 	console.error(`[pi-hawk-provider] ${message}`);
 }
 
-type HawkBackend = "openai" | "anthropic";
+type HawkBackend = "openai" | "anthropic" | "google";
+
+function isHawkBackend(value: unknown): value is HawkBackend {
+	return value === "openai" || value === "anthropic" || value === "google";
+}
 
 interface OAuthCredentials {
 	refresh: string;
@@ -260,6 +266,7 @@ function loadBuiltInModels(provider: string): Map<string, Model<Api>> {
 
 const builtInOpenAIModels = loadBuiltInModels("openai");
 const builtInAnthropicModels = loadBuiltInModels("anthropic");
+const builtInGoogleModels = loadBuiltInModels("google");
 
 interface HawkConfig {
 	issuer: string;
@@ -271,6 +278,7 @@ interface HawkConfig {
 	middlemanBaseUrl: string;
 	openaiBaseUrl: string;
 	anthropicBaseUrl: string;
+	googleBaseUrl: string;
 	headers?: Record<string, string>;
 	fastModeModels: string[];
 }
@@ -406,7 +414,7 @@ function parseExtraModels(raw: unknown): ExtraModelConfig[] {
 		const id = entry.id;
 		const backend = entry.backend;
 		if (typeof id !== "string" || id.length === 0) continue;
-		if (backend !== "openai" && backend !== "anthropic") continue;
+		if (!isHawkBackend(backend)) continue;
 
 		const openaiApi = entry.openaiApi;
 		const validOpenaiApi =
@@ -529,6 +537,7 @@ function getConfig(): HawkConfig {
 	);
 	const openaiBaseUrl = env("HAWK_OPENAI_BASE_URL", `${middlemanBaseUrl}/${DEFAULT_OPENAI_ROUTE}`);
 	const anthropicBaseUrl = env("HAWK_ANTHROPIC_BASE_URL", `${middlemanBaseUrl}/${DEFAULT_ANTHROPIC_ROUTE}`);
+	const googleBaseUrl = env("HAWK_GOOGLE_BASE_URL", `${middlemanBaseUrl}/${DEFAULT_GOOGLE_ROUTE}`).replace(/\/+$/, "");
 
 	return {
 		issuer: env("HAWK_ISSUER", DEFAULT_ISSUER),
@@ -540,6 +549,7 @@ function getConfig(): HawkConfig {
 		middlemanBaseUrl,
 		openaiBaseUrl,
 		anthropicBaseUrl,
+		googleBaseUrl,
 		headers: providerOverride.headers,
 		fastModeModels: providerOverride.fastModeModels ?? [],
 	};
@@ -724,6 +734,9 @@ function extractUpstreamModel(name: string): { backend: HawkBackend; upstreamMod
 		if (lower.startsWith("claude") || lower.includes("anthropic")) {
 			return { backend: "anthropic", upstreamModel: modelId };
 		}
+		if (lower.startsWith("gemini")) {
+			return { backend: "google", upstreamModel: modelId };
+		}
 		if (
 			lower.startsWith("gpt") ||
 			lower.startsWith("o1") ||
@@ -769,7 +782,8 @@ function extractUpstreamModel(name: string): { backend: HawkBackend; upstreamMod
 }
 
 function findBuiltInModel(backend: HawkBackend, upstreamModel: string): Model<Api> | undefined {
-	const map = backend === "openai" ? builtInOpenAIModels : builtInAnthropicModels;
+	const map =
+		backend === "openai" ? builtInOpenAIModels : backend === "google" ? builtInGoogleModels : builtInAnthropicModels;
 
 	const candidates: string[] = [];
 	const addCandidate = (value: string | undefined): void => {
@@ -973,7 +987,7 @@ async function tryDiscoverModels(accessToken: string, config: HawkConfig, onProg
 		})),
 	});
 	if (discoveredModels.length === 0) {
-		throw new Error("No OpenAI/Anthropic-compatible models found in Hawk permitted model list");
+		throw new Error("No OpenAI/Anthropic/Google-compatible models found in Hawk permitted model list");
 	}
 	const filteredModels = applyModelFilters(discoveredModels);
 	if (filteredModels.length === 0) {
@@ -1266,6 +1280,32 @@ export function streamHawk(
 			...(options ?? {}),
 			apiKey: accessToken,
 			...(openaiHeaders ? { headers: openaiHeaders } : {}),
+		});
+	}
+
+	if (modelConfig.backend === "google") {
+		badge.publish({ intent: false, model: modelConfig.id });
+		debugLog("Routing Hawk Google request", {
+			model: model.id,
+			upstreamModel: modelConfig.upstreamModel,
+			baseUrl: config.googleBaseUrl,
+		});
+		const googleHeaders = withSessionHeader(
+			modelConfig.headers ? { ...(options?.headers ?? {}), ...modelConfig.headers } : options?.headers,
+			options?.sessionId,
+		);
+		const googleModel: Model<"google-generative-ai"> = {
+			...model,
+			id: modelConfig.upstreamModel,
+			api: "google-generative-ai",
+			baseUrl: config.googleBaseUrl,
+			...(modelConfig.thinkingLevelMap ? { thinkingLevelMap: modelConfig.thinkingLevelMap } : {}),
+			compat: undefined,
+		};
+		return streamSimpleGoogle(googleModel, context, {
+			...(options ?? {}),
+			apiKey: accessToken,
+			...(googleHeaders ? { headers: googleHeaders } : {}),
 		});
 	}
 
